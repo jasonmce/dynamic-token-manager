@@ -10,6 +10,10 @@ use Drupal\Component\Utility\Html;
 final class DynamicTokenSpanRenderer {
 
   public static function render(string $instance_id, string $plugin_id, int $speed, string $value, array $extra_attributes = []): string {
+    // Plugins may add data attributes, never executable event handlers or URLs.
+    $extra_attributes = array_filter($extra_attributes, static function ($key) {
+      return preg_match('/^data-[a-z0-9_-]+$/D', $key) === 1;
+    }, ARRAY_FILTER_USE_KEY);
     $attrs = [
       'class' => 'dynamic-token',
       'data-token-id' => $instance_id,

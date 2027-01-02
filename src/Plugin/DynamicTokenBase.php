@@ -3,7 +3,7 @@
 namespace Drupal\dynamic_token_manager\Plugin;
 
 use Drupal\Component\Plugin\PluginBase;
-use Drupal\Core\Datetime\TimeInterface;
+use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\dynamic_token_manager\Entity\DynamicTokenInstance;
 
@@ -12,7 +12,7 @@ use Drupal\dynamic_token_manager\Entity\DynamicTokenInstance;
  */
 abstract class DynamicTokenBase extends PluginBase implements DynamicTokenInterface {
 
-  /** @var \Drupal\Core\Datetime\TimeInterface */
+  /** @var \Drupal\Component\Datetime\TimeInterface */
   protected $time;
 
   public function __construct(array $configuration = [], $plugin_id = '', $plugin_definition = []) {

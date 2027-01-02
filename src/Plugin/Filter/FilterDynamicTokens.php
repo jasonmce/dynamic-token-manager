@@ -2,9 +2,9 @@
 
 namespace Drupal\dynamic_token_manager\Plugin\Filter;
 
+use Drupal\Component\Utility\Html;
 use Drupal\Core\Cache\Cache;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
-use Drupal\Core\Render\Markup;
 use Drupal\dynamic_token_manager\DynamicTokenSpanRenderer;
 use Drupal\dynamic_token_manager\Plugin\DynamicTokenManager;
 use Drupal\filter\FilterProcessResult;
@@ -44,17 +44,19 @@ final class FilterDynamicTokens extends FilterBase {
     }
 
     $ids = array_values(array_unique(array_map(fn($m) => $m[1], $matches)));
-    $instances = $this->entityTypeManager->getStorage('dynamic_token_instance')->loadMultiple($ids);
+    $storage = $this->entityTypeManager->getStorage('dynamic_token_instance');
+    $result->addCacheTags($this->entityTypeManager->getDefinition('dynamic_token_instance')->getListCacheTags());
+    $instances = $storage->loadMultiple($ids);
     if (!$instances) {
       return $result;
     }
 
     $attachments = ['library' => ['dynamic_token_manager/base']];
     $min_speed = Cache::PERMANENT;
-    $tags = [];
 
     $replacements = [];
     foreach ($instances as $id => $instance) {
+      $result->addCacheableDependency($instance);
       if (!$instance->status()) {
         continue;
       }
@@ -66,27 +68,38 @@ final class FilterDynamicTokens extends FilterBase {
       $span = DynamicTokenSpanRenderer::render($id, $plugin_id, (int) $instance->get('speed'), $value, $attrs);
       $replacements[$id] = $span;
 
-      $speed = (int) $instance->get('speed');
-      $min_speed = is_int($min_speed) ? min($min_speed, $speed) : $speed;
-      $tags[] = 'dynamic_token_instance:' . $id;
+      $speed = max(1, (int) $instance->get('speed'));
+      $min_speed = Cache::mergeMaxAges($min_speed, $speed);
 
       $attachments = array_merge_recursive($attachments, $plugin->attachments());
     }
 
     if ($replacements) {
-      $processed = preg_replace_callback('/\[dynamic:([a-z0-9_]+)\]/', function($m) use ($replacements) {
-        $id = $m[1];
-        return $replacements[$id] ?? $m[0];
-      }, $text);
-      $result->setProcessedText(Markup::create($processed));
+      // Only replace text nodes. Inserting markup into an attribute or a raw
+      // text element can change the HTML structure after security filtering.
+      $document = Html::load($text);
+      $xpath = new \DOMXPath($document);
+      $nodes = $xpath->query('//body//text()[not(ancestor::script or ancestor::style or ancestor::textarea or ancestor::title or ancestor::code or ancestor::pre)]');
+      foreach (iterator_to_array($nodes) as $node) {
+        $parts = preg_split('/(\[dynamic:[a-z0-9_]+\])/', $node->nodeValue, -1, PREG_SPLIT_DELIM_CAPTURE);
+        foreach ($parts as $part) {
+          if (preg_match('/^\[dynamic:([a-z0-9_]+)\]$/', $part, $match) && isset($replacements[$match[1]])) {
+            $span_document = Html::load($replacements[$match[1]]);
+            $replacement = $document->importNode($span_document->getElementsByTagName('span')->item(0), TRUE);
+          }
+          else {
+            $replacement = $document->createTextNode($part);
+          }
+          $node->parentNode->insertBefore($replacement, $node);
+        }
+        $node->parentNode->removeChild($node);
+      }
+      $result->setProcessedText(Html::serialize($document));
     }
 
     // Set cacheability directly on the FilterProcessResult.
     if (is_int($min_speed)) {
       $result->setCacheMaxAge($min_speed);
-    }
-    if ($tags) {
-      $result->addCacheTags($tags);
     }
 
     $result->setAttachments($attachments);
